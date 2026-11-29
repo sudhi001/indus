@@ -8,7 +8,23 @@ permissions:
   contents: write
 
 jobs:
+  # Fails fast, before anything is published, if the tag and Cargo.toml disagree.
+  preflight:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check tag matches Cargo.toml version
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match Cargo.toml version ${version}"
+            exit 1
+          fi
+
   build:
+    needs: preflight
     strategy:
       matrix:
         include:
@@ -50,3 +66,34 @@ jobs:
       tag: ${{ github.ref_name }}
     secrets:
       HOMEBREW_TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+
+  # Publishes to crates.io with Trusted Publishing (OIDC): no stored token. The
+  # trusted publisher is registered on crates.io for sudhi001/indus + release.yml.
+  crates-io:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install D-Bus headers
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+      - name: Skip if this version is already on crates.io
+        id: exists
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          status=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -A "indus-release (https://github.com/${GITHUB_REPOSITORY})" \
+            "https://crates.io/api/v1/crates/indus-cli/${version}")
+          echo "published=$([ "$status" = 200 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          [ "$status" = 200 ] && echo "indus-cli ${version} is already published; skipping." || true
+      - uses: rust-lang/crates-io-auth-action@v1.0.6
+        if: steps.exists.outputs.published != 'true'
+        id: auth
+      - name: cargo publish
+        if: steps.exists.outputs.published != 'true'
+        run: cargo publish --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
