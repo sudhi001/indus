@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-29
+
 ### Changed
 
 - API keys are accepted with or without the `Authorization: O-Bearer` prefix, so the
@@ -64,7 +66,8 @@ Built against the official API reference in the developer console (Tools & Resou
 - Distinct exit codes for credential errors (3) and other API errors (4).
 - `indus completions <shell>`.
 
-[Unreleased]: https://github.com/sudhi001/indus/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/sudhi001/indus/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/sudhi001/indus/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/sudhi001/indus/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/sudhi001/indus/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/sudhi001/indus/releases/tag/v0.1.0
