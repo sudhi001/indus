@@ -9,7 +9,7 @@ use base64::Engine as _;
 use serde_json::json;
 use tempfile::NamedTempFile;
 
-use crate::api::{Signing, Upload};
+use crate::api::{Signing, Upload, UploadBody};
 use crate::artifact::ArtifactKind;
 use crate::cli::{GlobalArgs, SigningArgs, UploadArgs};
 
@@ -21,6 +21,7 @@ pub fn run(args: UploadArgs, global: &GlobalArgs) -> anyhow::Result<()> {
         release_notes,
         release_notes_file,
         signing,
+        stream,
         dry_run,
     } = args;
 
@@ -43,35 +44,64 @@ pub fn run(args: UploadArgs, global: &GlobalArgs) -> anyhow::Result<()> {
     // Keeps a decoded --keystore-base64 on disk until the upload finishes; deleted on drop.
     let mut decoded_keystore: Option<NamedTempFile> = None;
     let signing = resolve_signing(signing, kind, &mut decoded_keystore)?;
-    if kind == ArtifactKind::Aab && signing.is_none() {
-        eprintln!(
-            "note: uploading an AAB without a keystore; pass --keystore (or INDUS_KEYSTORE_*) \
-             if Indus needs it to generate signed APKs"
-        );
-    }
+
+    let body = if stream {
+        if kind == ArtifactKind::Aab {
+            bail!("--stream works for APK and APKS only; AAB uploads need the keystore form");
+        }
+        if signing.is_some() {
+            bail!("--stream uploads cannot include a keystore; unset the INDUS_KEYSTORE* options");
+        }
+        UploadBody::Stream
+    } else {
+        if kind == ArtifactKind::Aab && signing.is_none() {
+            bail!(
+                "AAB uploads need the signing keystore: pass --keystore (or --keystore-base64) \
+                 with --keystore-password, --key-alias and --key-password, or the matching \
+                 INDUS_KEYSTORE_* / INDUS_KEY_* variables"
+            );
+        }
+        UploadBody::Multipart {
+            release_notes,
+            signing,
+        }
+    };
 
     let (client, creds) = super::connect(global)?;
     let upload = Upload {
         package: super::require_package(package.package, &creds)?,
         kind,
         file,
-        release_notes,
-        signing,
+        body,
     };
 
     if dry_run {
+        let (transport, release_notes, keystore) = match &upload.body {
+            UploadBody::Stream => ("stream", None, None),
+            UploadBody::Multipart {
+                release_notes,
+                signing,
+            } => (
+                "multipart",
+                release_notes.clone(),
+                signing.as_ref().map(|s| {
+                    json!({
+                        "file": s.keystore.display().to_string(),
+                        "key_alias": s.key_alias,
+                    })
+                }),
+            ),
+        };
         let plan = json!({
             "dry_run": true,
             "package": upload.package.to_string(),
             "type": kind.as_str(),
+            "transport": transport,
             "file": upload.file.display().to_string(),
             "size_bytes": metadata.len(),
             "endpoint": client.upload_url(&upload),
-            "release_notes": upload.release_notes,
-            "keystore": upload.signing.as_ref().map(|s| json!({
-                "file": s.keystore.display().to_string(),
-                "key_alias": s.key_alias,
-            })),
+            "release_notes": release_notes,
+            "keystore": keystore,
         });
         super::print(&plan, global);
         return Ok(());

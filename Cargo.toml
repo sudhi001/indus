@@ -1,9 +1,9 @@
 [package]
 name = "indus-cli"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
-description = "Fast, scriptable CLI for the Indus Appstore (PhonePe) developer API"
+description = "Fast, scriptable CLI for the PhonePe (Indus) Appstore developer API"
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/sudhi001/indus"
@@ -30,7 +30,7 @@ clap_complete = "4.5"
 comfy-table = "7"
 dirs = "6"
 keyring = { version = "3", optional = true, features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "multipart", "rustls-tls", "http2"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "multipart", "rustls-tls", "http2"] }
 rpassword = "7"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

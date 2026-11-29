@@ -1,12 +1,16 @@
-//! HTTP client for the Indus Appstore developer API.
+//! HTTP client for the PhonePe (Indus) Appstore developer API.
 //!
-//! Endpoints (all relative to [`DEFAULT_BASE_URL`], authenticated with
-//! `Authorization: O-Bearer <api key>`):
+//! Endpoints, as documented on the developer console's Tools & Resources page. All are
+//! relative to [`DEFAULT_BASE_URL`] and authenticated with `Authorization: O-Bearer <key>`:
 //!
 //! - `GET  /app/details/{package}`
-//! - `GET  /app/versions/{package}`
 //! - `GET  /app/stats/{package}`
-//! - `POST /{apk|aab|apks}/upgrade/{package}` (multipart)
+//! - `GET  /app/app-versions/{package}`: all app versions (ids for review cancel)
+//! - `GET  /app/versions/{package}`: submitted APKs ("APK Management")
+//! - `PUT  /app/metadata/{package}`: localized title and description
+//! - `POST /review/cancel/{package}`: body `{"id": "<version id>"}`
+//! - `POST /{apk|aab|apks}/upgrade/{package}`: multipart, or a raw binary stream with
+//!   `Accept-version: 3.0.0` (APK and APKS only)
 
 use std::fmt;
 use std::path::PathBuf;
@@ -14,15 +18,20 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use reqwest::StatusCode;
-use reqwest::blocking::{Client as HttpClient, Response, multipart::Form};
-use reqwest::header::AUTHORIZATION;
+use reqwest::blocking::{Body, Client as HttpClient, RequestBuilder, Response, multipart::Form};
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::artifact::ArtifactKind;
 use crate::package::PackageName;
 
-/// Production base URL, as used by PhonePe's official GitHub Action.
-pub const DEFAULT_BASE_URL: &str = "https://developer-api.indusappstore.com/devtools";
+/// Production base URL from the official API reference. The older
+/// `developer-api.indusappstore.com` host serves the same API.
+pub const DEFAULT_BASE_URL: &str = "https://developer-api.phonepeappstore.com/devtools";
+
+/// `Accept-version` value that selects the streaming (V3) upload endpoints.
+const STREAM_UPLOAD_VERSION: &str = "3.0.0";
 
 /// How long to wait for a TCP/TLS connection before giving up.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -63,7 +72,7 @@ pub enum ApiError {
         #[source]
         source: reqwest::Error,
     },
-    #[error("{url} returned {status}{}", body_suffix(body))]
+    #[error("{url} returned {status}{}{}", body_suffix(body), status_hint(*status))]
     Status {
         url: String,
         status: StatusCode,
@@ -76,6 +85,19 @@ fn body_suffix(body: &str) -> String {
         String::new()
     } else {
         format!(": {body}")
+    }
+}
+
+/// Advice for the status codes the API reference documents.
+fn status_hint(status: StatusCode) -> &'static str {
+    match status.as_u16() {
+        401 | 403 => " (check your API key: `indus auth status`)",
+        404 => " (no app with this package name on your account)",
+        409 => {
+            " (a version is already in review; see `indus apps versions` and `indus review cancel`)"
+        }
+        433 => " (the file does not match the required format for this build type)",
+        _ => "",
     }
 }
 
@@ -108,32 +130,64 @@ impl fmt::Debug for Signing {
     }
 }
 
+/// How an upload is sent.
+#[derive(Debug, Clone)]
+pub enum UploadBody {
+    /// `multipart/form-data` with optional release notes and signing keystore.
+    Multipart {
+        release_notes: Option<String>,
+        signing: Option<Signing>,
+    },
+    /// The file itself as a raw stream (the documented V3 endpoints; APK and APKS only).
+    Stream,
+}
+
 /// One build upload.
 #[derive(Debug, Clone)]
 pub struct Upload {
     pub package: PackageName,
     pub kind: ArtifactKind,
     pub file: PathBuf,
-    pub release_notes: Option<String>,
-    pub signing: Option<Signing>,
+    pub body: UploadBody,
 }
 
-/// Which kind of read-only app resource to fetch.
+/// Which read-only app resource to fetch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppResource {
     Details,
-    Versions,
     Stats,
+    /// Every version of the app, with the ids `review cancel` needs.
+    Versions,
+    /// Submitted APKs with SDK levels, review state and rollout percentage.
+    Apks,
 }
 
 impl AppResource {
     fn path(self) -> &'static str {
         match self {
             Self::Details => "app/details",
-            Self::Versions => "app/versions",
             Self::Stats => "app/stats",
+            Self::Versions => "app/app-versions",
+            Self::Apks => "app/versions",
         }
     }
+}
+
+/// A store-listing text in one language, as the metadata endpoint expects it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalizedText {
+    pub language: String,
+    pub value: String,
+    pub country: String,
+}
+
+/// Body of `PUT /app/metadata/{package}`. Empty lists are left out of the request.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Metadata {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub title: Vec<LocalizedText>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub description: Vec<LocalizedText>,
 }
 
 /// Authenticated client for the developer API.
@@ -164,20 +218,33 @@ impl Client {
         format!("{}/{path}/{package}", self.base_url)
     }
 
-    /// Fetches app details, versions or stats as raw JSON.
+    /// Fetches an app resource as raw JSON.
     pub fn app(&self, resource: AppResource, package: &PackageName) -> Result<Value, ApiError> {
         let url = self.url(resource.path(), package);
-        let response = self
+        let request = self.http.get(&url).timeout(READ_TIMEOUT);
+        self.send(url, request)
+    }
+
+    /// Replaces the localized title and/or description of an app's store listing.
+    pub fn update_metadata(
+        &self,
+        package: &PackageName,
+        metadata: &Metadata,
+    ) -> Result<Value, ApiError> {
+        let url = self.url("app/metadata", package);
+        let request = self.http.put(&url).timeout(READ_TIMEOUT).json(metadata);
+        self.send(url, request)
+    }
+
+    /// Cancels the in-progress review of one version (`id` from [`AppResource::Versions`]).
+    pub fn cancel_review(&self, package: &PackageName, id: &str) -> Result<Value, ApiError> {
+        let url = self.url("review/cancel", package);
+        let request = self
             .http
-            .get(&url)
-            .header(AUTHORIZATION, self.auth_header())
+            .post(&url)
             .timeout(READ_TIMEOUT)
-            .send()
-            .map_err(|source| ApiError::Transport {
-                url: url.clone(),
-                source,
-            })?;
-        parse_response(url, response)
+            .json(&json!({ "id": id }));
+        self.send(url, request)
     }
 
     /// The URL an upload will be sent to.
@@ -185,35 +252,55 @@ impl Client {
         self.url(&format!("{}/upgrade", upload.kind), &upload.package)
     }
 
-    /// Uploads a new build. Field names and order match PhonePe's official GitHub Action.
+    /// Uploads a new build. Multipart field names and order match the API reference.
     pub fn upload(&self, upload: &Upload) -> anyhow::Result<Value> {
-        let mut form = Form::new()
-            .file("file", &upload.file)
-            .with_context(|| format!("reading {}", upload.file.display()))?;
-        if let Some(notes) = &upload.release_notes {
-            form = form.text("releaseNotes", notes.clone());
-        }
-        if let Some(signing) = &upload.signing {
-            form = form
-                .file("file", &signing.keystore)
-                .with_context(|| format!("reading keystore {}", signing.keystore.display()))?
-                .text("keystorePassword", signing.keystore_password.clone())
-                .text("keystoreAlias", signing.key_alias.clone())
-                .text("keyPassword", signing.key_password.clone());
-        }
-
         let url = self.upload_url(upload);
-        let response = self
-            .http
-            .post(&url)
+        let request = match &upload.body {
+            UploadBody::Multipart {
+                release_notes,
+                signing,
+            } => {
+                let mut form = Form::new()
+                    .file("file", &upload.file)
+                    .with_context(|| format!("reading {}", upload.file.display()))?;
+                if let Some(signing) = signing {
+                    form = form
+                        .file("file", &signing.keystore)
+                        .with_context(|| {
+                            format!("reading keystore {}", signing.keystore.display())
+                        })?
+                        .text("keyPassword", signing.key_password.clone())
+                        .text("keystoreAlias", signing.key_alias.clone())
+                        .text("keystorePassword", signing.keystore_password.clone());
+                }
+                // Not in the API reference, but sent by PhonePe's own GitHub Action.
+                if let Some(notes) = release_notes {
+                    form = form.text("releaseNotes", notes.clone());
+                }
+                self.http.post(&url).multipart(form)
+            }
+            UploadBody::Stream => {
+                let file = std::fs::File::open(&upload.file)
+                    .with_context(|| format!("reading {}", upload.file.display()))?;
+                self.http
+                    .post(&url)
+                    .header("Accept-version", STREAM_UPLOAD_VERSION)
+                    .header(CONTENT_TYPE, "application/octet-stream")
+                    .body(Body::from(file))
+            }
+        };
+        Ok(self.send(url, request)?)
+    }
+
+    fn send(&self, url: String, request: RequestBuilder) -> Result<Value, ApiError> {
+        let response = request
             .header(AUTHORIZATION, self.auth_header())
-            .multipart(form)
             .send()
             .map_err(|source| ApiError::Transport {
                 url: url.clone(),
                 source,
             })?;
-        Ok(parse_response(url, response)?)
+        parse_response(url, response)
     }
 
     fn auth_header(&self) -> String {
@@ -263,6 +350,32 @@ mod tests {
     fn api_key_debug_is_redacted() {
         let key = ApiKey::new("super-secret").expect("non-empty key");
         assert!(!format!("{key:?}").contains("super-secret"));
+    }
+
+    #[test]
+    fn metadata_omits_empty_fields() {
+        let metadata = Metadata {
+            title: vec![LocalizedText {
+                language: "en".to_owned(),
+                value: "My App".to_owned(),
+                country: "IN".to_owned(),
+            }],
+            description: Vec::new(),
+        };
+        assert_eq!(
+            serde_json::to_value(&metadata).expect("serializes"),
+            json!({ "title": [{ "language": "en", "value": "My App", "country": "IN" }] })
+        );
+    }
+
+    #[test]
+    fn documented_status_codes_get_hints() {
+        let err = ApiError::Status {
+            url: "u".to_owned(),
+            status: StatusCode::CONFLICT,
+            body: String::new(),
+        };
+        assert!(err.to_string().contains("indus review cancel"), "{err}");
     }
 
     #[test]

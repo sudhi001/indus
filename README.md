@@ -5,7 +5,7 @@
 [![Release](https://img.shields.io/github/v/release/sudhi001/indus)](https://github.com/sudhi001/indus/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-A fast, scriptable CLI for the [Indus Appstore](https://www.indusappstore.com) (PhonePe)
+A fast, scriptable CLI for the [PhonePe Appstore](https://developer.phonepeappstore.com) (formerly Indus Appstore)
 developer API, written in Rust. It's modelled on
 [App-Store-Connect-CLI](https://github.com/rorkai/App-Store-Connect-CLI). Use it to upload
 builds and inspect your apps from a terminal or a CI pipeline.
@@ -44,7 +44,9 @@ Check the install with `indus --version`.
 
 ## Authenticate
 
-Get an API key from the **Developer Tools** page of the Indus developer console, then run:
+In the developer console, open **[Tools & Resources](https://developer.phonepeappstore.com/developer-tools)**
+and click **Enable API** to generate your secret key. The key does not expire, so store it
+safely. Then run:
 
 ```bash
 indus auth login --default-package com.example.app      # prompts for the key; stores it in the OS keychain
@@ -66,18 +68,33 @@ Profiles live in `~/.indus/config.toml`. Set `INDUS_CONFIG` to use a different f
 ## Commands
 
 ```bash
-indus apps details  -p com.example.app
-indus apps versions -p com.example.app -o table
-indus apps stats    -p com.example.app -o json --pretty
+# Inspect
+indus apps details  -p com.example.app             # listing texts, category, developer, status
+indus apps stats    -p com.example.app             # installs, 24h installs, update count, rating
+indus apps versions -p com.example.app -o table    # every version, with the ids for `review cancel`
+indus apps apks     -p com.example.app             # submitted APKs: SDK levels, review state, rollout %
 
 # Upload. The build type comes from the extension (.apk / .aab / .apks); override it with --type.
 indus upload app-release.apk -p com.example.app -n "Bug fixes"
 indus upload app-release.aab -p com.example.app --release-notes-file whatsnew.txt \
-  --keystore upload.jks --key-alias upload            # passwords from INDUS_KEYSTORE_PASSWORD / INDUS_KEY_PASSWORD
-indus upload app.aab --dry-run                         # validates inputs and prints the request without sending it
+  --keystore upload.jks --key-alias upload           # passwords from INDUS_KEYSTORE_PASSWORD / INDUS_KEY_PASSWORD
+indus upload app-release.apks -p com.example.app --stream   # V3 streaming upload (APK/APKS)
+indus upload app.aab --dry-run                        # validates inputs and prints the request without sending it
+
+# Store listing (titles and descriptions in any Indian language)
+indus metadata update -p com.example.app \
+  --title en="My App" --title hi="मेरा ऐप" \
+  --description-file en=listing/en.txt --description-file hi=listing/hi.txt
+
+# Review
+indus review cancel -p com.example.app --id V12345678   # id from `indus apps versions`
 
 indus completions zsh > ~/.zfunc/_indus
 ```
+
+AAB uploads need the signing keystore. The API reference lists it as mandatory, and the
+store uses it to sign the APKs it generates. `--stream` sends the raw file to the V3 API.
+It works for APK and APKS only and can't carry release notes or a keystore.
 
 > Your app must be **published once through the web console** before you can upload builds via the API.
 
@@ -94,7 +111,7 @@ Set `INDUS_DEFAULT_OUTPUT` to change that default.
 | 1 | Bad input, config or I/O error |
 | 2 | Invalid command-line usage |
 | 3 | API rejected the credentials (401/403) |
-| 4 | Other API or network error |
+| 4 | Other API or network error (404 unknown package, 409 already in review, 433 wrong file format, …) |
 
 ### Environment variables
 
@@ -123,17 +140,26 @@ Set `INDUS_DEFAULT_OUTPUT` to change that default.
 
 ## API coverage
 
-The Indus API is not publicly documented. These endpoints are the ones used by PhonePe's
-official [Indus-Flows](https://github.com/PhonePe/Indus-Flows) action and by
-[upload-indus-appstore](https://github.com/yogeshpaliyal/upload-indus-appstore).
-Base URL: `https://developer-api.indusappstore.com/devtools`. Auth header: `Authorization: O-Bearer <key>`.
+indus covers every endpoint in the official API reference (developer console →
+[Tools & Resources](https://developer.phonepeappstore.com/developer-tools) → API Documentation).
+
+- **Base URL:** `https://developer-api.phonepeappstore.com/devtools`. The older
+  `developer-api.indusappstore.com` host serves the same API.
+- **Auth header:** `Authorization: O-Bearer <key>`
 
 | Command | Endpoint |
 |---|---|
 | `apps details` | `GET /app/details/{package}` |
-| `apps versions` | `GET /app/versions/{package}` |
 | `apps stats` | `GET /app/stats/{package}` |
-| `upload` | `POST /{apk,aab,apks}/upgrade/{package}`, multipart with these fields: `file`, `releaseNotes`, and for AAB/APKS a second `file` (the keystore) plus `keystorePassword`, `keystoreAlias`, `keyPassword` |
+| `apps versions` | `GET /app/app-versions/{package}` (Get All App Versions) |
+| `apps apks` | `GET /app/versions/{package}` (APK Management) |
+| `metadata update` | `PUT /app/metadata/{package}`, JSON `{title, description}` as `[{language, value, country}]` |
+| `review cancel` | `POST /review/cancel/{package}`, JSON `{id}` |
+| `upload` | `POST /{apk,aab,apks}/upgrade/{package}`, multipart: `file`; for AAB, a second `file` (the keystore) plus `keyPassword`, `keystoreAlias`, `keystorePassword`; and `releaseNotes` |
+| `upload --stream` | `POST /{apk,apks}/upgrade/{package}`, raw file body with `Accept-version: 3.0.0` |
+
+`releaseNotes` isn't in the reference, but PhonePe's own
+[GitHub Action](https://github.com/PhonePe/Indus-Flows) sends it.
 
 ## Development
 

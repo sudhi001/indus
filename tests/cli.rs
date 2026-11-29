@@ -58,7 +58,7 @@ fn apps_versions_renders_markdown_table() {
     let mut server = Server::new();
     let home = TempDir::new().expect("temp dir");
     server
-        .mock("GET", "/app/versions/com.example.app")
+        .mock("GET", "/app/app-versions/com.example.app")
         .with_body(
             r#"[{"versionName":"1.0","versionCode":1},{"versionName":"1.1","versionCode":2}]"#,
         )
@@ -279,4 +279,178 @@ fn upload_rejects_mismatched_type() {
         .assert()
         .code(1)
         .stderr(predicate::str::contains("does not match"));
+}
+
+#[test]
+fn apps_apks_hits_the_apk_management_endpoint() {
+    let mut server = Server::new();
+    let home = TempDir::new().expect("temp dir");
+    let mock = server
+        .mock("GET", "/app/versions/com.example.app")
+        .with_body(r#"{"data":[{"version_code":7,"reviewState":"LIVE"}]}"#)
+        .create();
+
+    indus(&server, &home)
+        .env("INDUS_API_KEY", KEY)
+        .args(["apps", "apks", "-p", PKG, "-o", "json"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(r#""version_code":7"#));
+    mock.assert();
+}
+
+#[test]
+fn metadata_update_puts_localized_json() {
+    let mut server = Server::new();
+    let home = TempDir::new().expect("temp dir");
+    let desc = write_file(home.path(), "hi.txt", "  हिंदी विवरण\n".as_bytes());
+    let mock = server
+        .mock("PUT", "/app/metadata/com.example.app")
+        .match_header("authorization", "O-Bearer test-key")
+        .match_header("content-type", "application/json")
+        .match_body(Matcher::Json(serde_json::json!({
+            "title": [{ "language": "en", "value": "My App", "country": "IN" }],
+            "description": [
+                { "language": "en", "value": "Great app", "country": "IN" },
+                { "language": "hi", "value": "हिंदी विवरण", "country": "IN" }
+            ]
+        })))
+        .with_body(r#"{"message":"ok","appId":42}"#)
+        .create();
+
+    indus(&server, &home)
+        .env("INDUS_API_KEY", KEY)
+        .args([
+            "metadata",
+            "update",
+            "-p",
+            PKG,
+            "--title",
+            "en=My App",
+            "--description",
+            "en=Great app",
+            "--description-file",
+            &format!("hi={desc}"),
+            "-o",
+            "json",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(r#""appId":42"#));
+    mock.assert();
+}
+
+#[test]
+fn metadata_update_requires_some_text() {
+    let server = Server::new();
+    let home = TempDir::new().expect("temp dir");
+    indus(&server, &home)
+        .env("INDUS_API_KEY", KEY)
+        .args(["metadata", "update", "-p", PKG])
+        .assert()
+        .code(2);
+}
+
+#[test]
+fn review_cancel_posts_version_id() {
+    let mut server = Server::new();
+    let home = TempDir::new().expect("temp dir");
+    let mock = server
+        .mock("POST", "/review/cancel/com.example.app")
+        .match_body(Matcher::Json(serde_json::json!({ "id": "V12345678" })))
+        .with_body(r#"{"message":"cancelled","appId":42}"#)
+        .create();
+
+    indus(&server, &home)
+        .env("INDUS_API_KEY", KEY)
+        .args([
+            "review",
+            "cancel",
+            "-p",
+            PKG,
+            "--id",
+            "V12345678",
+            "-o",
+            "json",
+        ])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("cancelled"));
+    mock.assert();
+}
+
+#[test]
+fn conflict_explains_how_to_cancel_the_review() {
+    let mut server = Server::new();
+    let home = TempDir::new().expect("temp dir");
+    let apk = write_file(home.path(), "app.apk", b"x");
+    server
+        .mock("POST", "/apk/upgrade/com.example.app")
+        .with_status(409)
+        .with_body(r#"{"message":"App already in review"}"#)
+        .create();
+
+    indus(&server, &home)
+        .env("INDUS_API_KEY", KEY)
+        .args(["upload", &apk, "-p", PKG])
+        .assert()
+        .code(4)
+        .stderr(predicate::str::contains("indus review cancel"));
+}
+
+#[test]
+fn stream_upload_sends_raw_body_with_v3_header() {
+    let mut server = Server::new();
+    let home = TempDir::new().expect("temp dir");
+    let apks = write_file(home.path(), "app.apks", b"RAW-APKS-BYTES");
+    let mock = server
+        .mock("POST", "/apks/upgrade/com.example.app")
+        .match_header("accept-version", "3.0.0")
+        .match_header("content-type", "application/octet-stream")
+        .match_body("RAW-APKS-BYTES")
+        .with_body(r#"{"message":"ok"}"#)
+        .create();
+
+    indus(&server, &home)
+        .env("INDUS_API_KEY", KEY)
+        .args(["upload", &apks, "-p", PKG, "--stream"])
+        .assert()
+        .success();
+    mock.assert();
+}
+
+#[test]
+fn stream_upload_rejects_aab_and_release_notes() {
+    let server = Server::new();
+    let home = TempDir::new().expect("temp dir");
+    let aab = write_file(home.path(), "app.aab", b"x");
+    let apk = write_file(home.path(), "app.apk", b"x");
+
+    indus(&server, &home)
+        .env("INDUS_API_KEY", KEY)
+        .args(["upload", &aab, "-p", PKG, "--stream"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("APK and APKS only"));
+
+    indus(&server, &home)
+        .env("INDUS_API_KEY", KEY)
+        .args(["upload", &apk, "-p", PKG, "--stream", "-n", "notes"])
+        .assert()
+        .code(2);
+}
+
+#[test]
+fn aab_without_keystore_is_rejected_before_upload() {
+    let server = Server::new();
+    let home = TempDir::new().expect("temp dir");
+    let aab = write_file(home.path(), "app.aab", b"x");
+    indus(&server, &home)
+        .env("INDUS_API_KEY", KEY)
+        .args(["upload", &aab, "-p", PKG])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(
+            "AAB uploads need the signing keystore",
+        ));
 }

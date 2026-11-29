@@ -2,6 +2,8 @@
 
 mod apps;
 mod auth;
+mod metadata;
+mod review;
 mod upload;
 
 use std::io;
@@ -23,6 +25,8 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Auth(cmd) => auth::run(cmd, &global),
         Command::Apps(cmd) => apps::run(cmd, &global),
         Command::Upload(args) => upload::run(args, &global),
+        Command::Metadata(cmd) => metadata::run(cmd, &global),
+        Command::Review(cmd) => review::run(cmd, &global),
         Command::Completions { shell } => {
             clap_complete::generate(shell, &mut Cli::command(), "indus", &mut io::stdout());
             Ok(())

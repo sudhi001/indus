@@ -6,6 +6,30 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-29
+
+Built against the official API reference in the developer console (Tools & Resources).
+
+### Added
+
+- `indus metadata update`: set the store-listing title and description in one or more
+  languages (`--title en="…"`, `--description`, `--description-file hi=path`, `--country`).
+- `indus review cancel --id <version id>`: cancel a review that is in progress.
+- `indus apps apks`: list submitted APKs with SDK levels, review state and rollout percentage.
+- `indus upload --stream`: stream APK/APKS files with the V3 upload API (`Accept-version: 3.0.0`).
+- Explanations for the documented error codes: 404 unknown package, 409 already in
+  review, 433 wrong file format.
+
+### Changed
+
+- The default API host is now `developer-api.phonepeappstore.com`, as in the official
+  reference. The old `indusappstore.com` host still works.
+- **Breaking:** `indus apps versions` now calls *Get All App Versions*
+  (`/app/app-versions`), which returns the version ids `review cancel` needs. The
+  submitted-APK list it used to show is now `indus apps apks`.
+- **Breaking:** an AAB upload without a signing keystore now fails before it is sent.
+  The API reference lists the keystore as mandatory.
+
 ## [0.1.1] - 2026-11-29
 
 ### Added
@@ -32,6 +56,7 @@ All notable changes to this project are documented here. The format follows
 - Distinct exit codes for credential errors (3) and other API errors (4).
 - `indus completions <shell>`.
 
-[Unreleased]: https://github.com/sudhi001/indus/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/sudhi001/indus/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/sudhi001/indus/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/sudhi001/indus/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/sudhi001/indus/releases/tag/v0.1.0

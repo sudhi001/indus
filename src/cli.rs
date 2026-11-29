@@ -8,6 +8,7 @@
 )]
 
 use std::path::PathBuf;
+use std::str::FromStr;
 
 use clap::{Args, Parser, Subcommand};
 
@@ -20,10 +21,11 @@ use crate::package::PackageName;
 #[command(
     name = "indus",
     version,
-    about = "Fast, scriptable CLI for the Indus Appstore developer API",
-    long_about = "Fast, scriptable CLI for the Indus Appstore developer API.\n\n\
-        Get an API key from the Developer Tools page of the Indus Appstore developer console, \
-        then run `indus auth login`. In CI, set INDUS_API_KEY instead.",
+    about = "Fast, scriptable CLI for the PhonePe (Indus) Appstore developer API",
+    long_about = "Fast, scriptable CLI for the PhonePe (Indus) Appstore developer API.\n\n\
+        Enable the API and copy your key from Tools & Resources in the developer console \
+        (developer.phonepeappstore.com/developer-tools), then run `indus auth login`. \
+        In CI, set INDUS_API_KEY instead.",
     propagate_version = true
 )]
 pub struct Cli {
@@ -62,6 +64,12 @@ pub enum Command {
     Apps(AppsCommand),
     /// Upload a new build (APK, AAB or APKS) for an app that is already live
     Upload(UploadArgs),
+    /// Edit an app's store listing
+    #[command(subcommand)]
+    Metadata(MetadataCommand),
+    /// Manage app reviews
+    #[command(subcommand)]
+    Review(ReviewCommand),
     /// Print a shell completion script
     Completions {
         #[arg(value_enum)]
@@ -119,12 +127,97 @@ pub struct LoginArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum AppsCommand {
-    /// Show an app's details
+    /// Show an app's details: listing texts, category, developer, status
     Details(PackageArg),
-    /// List an app's versions
-    Versions(PackageArg),
-    /// Show an app's stats
+    /// Show installs, installs in the last 24 hours, update count and rating
     Stats(PackageArg),
+    /// List every version of the app, with the ids `indus review cancel` needs
+    Versions(PackageArg),
+    /// List submitted APKs: version code, SDK levels, review state, rollout percentage
+    Apks(PackageArg),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MetadataCommand {
+    /// Replace the title and/or description in one or more languages
+    Update(MetadataUpdateArgs),
+}
+
+#[derive(Debug, Args)]
+#[command(group(
+    clap::ArgGroup::new("texts")
+        .required(true)
+        .multiple(true)
+        .args(["title", "description", "description_file"])
+))]
+pub struct MetadataUpdateArgs {
+    #[command(flatten)]
+    pub package: PackageArg,
+
+    /// Title in one language, as LANG=TEXT (e.g. en="My App"). Repeat for more languages
+    #[arg(long, value_name = "LANG=TEXT")]
+    pub title: Vec<LangValue>,
+
+    /// Description in one language, as LANG=TEXT. Repeat for more languages
+    #[arg(long, value_name = "LANG=TEXT")]
+    pub description: Vec<LangValue>,
+
+    /// Description read from a file, as LANG=PATH (e.g. hi=listing/hi.txt). Repeatable
+    #[arg(long, value_name = "LANG=PATH")]
+    pub description_file: Vec<LangValue>,
+
+    /// Country code sent with every text
+    #[arg(long, default_value = "IN")]
+    pub country: String,
+
+    /// Print the request body without sending it
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
+/// A `LANG=VALUE` pair such as `en=My App`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LangValue {
+    pub language: String,
+    pub value: String,
+}
+
+impl FromStr for LangValue {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let Some((language, value)) = s.split_once('=') else {
+            return Err(format!("expected LANG=VALUE, got {s:?}"));
+        };
+        let language = language.trim();
+        let valid_language = !language.is_empty()
+            && language.len() <= 8
+            && language
+                .chars()
+                .all(|c| c.is_ascii_alphabetic() || c == '-');
+        if !valid_language {
+            return Err(format!("{language:?} is not a language code like en or hi"));
+        }
+        if value.trim().is_empty() {
+            return Err(format!("empty value for language {language:?}"));
+        }
+        Ok(Self {
+            language: language.to_ascii_lowercase(),
+            value: value.to_owned(),
+        })
+    }
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ReviewCommand {
+    /// Cancel the review of a version that is in review
+    Cancel {
+        #[command(flatten)]
+        package: PackageArg,
+        /// Version id to cancel (the `_id` column of `indus apps versions`)
+        #[arg(long)]
+        id: String,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -147,12 +240,16 @@ pub struct UploadArgs {
     pub package: PackageArg,
 
     /// Release notes for this version
-    #[arg(long, short = 'n', conflicts_with = "release_notes_file")]
+    #[arg(long, short = 'n', conflicts_with_all = ["release_notes_file", "stream"])]
     pub release_notes: Option<String>,
 
     /// Read release notes from a file
-    #[arg(long)]
+    #[arg(long, conflicts_with = "stream")]
     pub release_notes_file: Option<PathBuf>,
+
+    /// Stream the raw file with the V3 upload API (APK/APKS only; no release notes or keystore)
+    #[arg(long)]
+    pub stream: bool,
 
     #[command(flatten)]
     pub signing: SigningArgs,
@@ -196,5 +293,19 @@ mod tests {
     #[test]
     fn cli_definition_is_consistent() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn parses_lang_value_pairs() {
+        assert_eq!(
+            "EN=My App = Best".parse::<LangValue>(),
+            Ok(LangValue {
+                language: "en".to_owned(),
+                value: "My App = Best".to_owned(),
+            })
+        );
+        for bad in ["no-equals", "=text", "en=", "en us=x", "toolonglang=x"] {
+            assert!(bad.parse::<LangValue>().is_err(), "should reject {bad:?}");
+        }
     }
 }
