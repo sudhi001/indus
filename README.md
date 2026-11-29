@@ -1,19 +1,46 @@
 # indus: Indus Appstore CLI
 
+[![CI](https://github.com/sudhi001/indus/actions/workflows/ci.yml/badge.svg)](https://github.com/sudhi001/indus/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/indus-cli.svg)](https://crates.io/crates/indus-cli)
+[![Release](https://img.shields.io/github/v/release/sudhi001/indus)](https://github.com/sudhi001/indus/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 A fast, scriptable CLI for the [Indus Appstore](https://www.indusappstore.com) (PhonePe)
 developer API, written in Rust. It's modelled on
 [App-Store-Connect-CLI](https://github.com/rorkai/App-Store-Connect-CLI). Use it to upload
 builds and inspect your apps from a terminal or a CI pipeline.
 
+> Unofficial: this project is not affiliated with or endorsed by PhonePe or Indus Appstore.
+
+## Contents
+
+- [Install](#install)
+- [Authenticate](#authenticate)
+- [Commands](#commands)
+- [GitHub Actions example](#github-actions-example)
+- [API coverage](#api-coverage)
+- [Development](#development)
+
 ## Install
 
 ```bash
-brew install indus                # Homebrew (once accepted into homebrew-core)
+# crates.io (needs a Rust toolchain)
+cargo install indus-cli
+
+# Homebrew (pending review in homebrew-core)
+brew install indus
+
+# From source
 cargo install --git https://github.com/sudhi001/indus
-cargo install --path .            # from a checkout
-# headless Linux without D-Bus/Secret Service:
-cargo install --path . --no-default-features
 ```
+
+Prebuilt binaries for macOS (Apple silicon and Intel), Linux x86_64 and Windows x86_64 are
+attached to each [GitHub release](https://github.com/sudhi001/indus/releases/latest).
+
+On headless Linux without D-Bus/Secret Service, build without keychain support
+(`cargo install indus-cli --no-default-features`) and log in with `--bypass-keychain`.
+
+Check the install with `indus --version`.
 
 ## Authenticate
 
@@ -116,3 +143,14 @@ cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test
 
 The integration tests in `tests/cli.rs` run the binary against a mock server. They never
 touch the real API or your keychain.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and [RELEASING.md](RELEASING.md)
+for how releases are cut. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+
+## Security
+
+Please report vulnerabilities privately. See [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE)

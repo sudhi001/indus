@@ -1,0 +1,30 @@
+name: Bug report
+description: Something in indus does not work as expected
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: indus version
+      description: Output of `indus --version`
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and install method
+      placeholder: macOS 15, Homebrew
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command and output
+      description: The command you ran and its full output. **Remove API keys and passwords.**
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?

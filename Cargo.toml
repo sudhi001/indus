@@ -9,6 +9,7 @@ readme = "README.md"
 repository = "https://github.com/sudhi001/indus"
 keywords = ["indus", "appstore", "android", "cli", "ci"]
 categories = ["command-line-utilities", "development-tools"]
+exclude = [".github/", "clippy.toml"]
 
 [[bin]]
 name = "indus"

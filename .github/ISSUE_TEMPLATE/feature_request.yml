@@ -1,0 +1,20 @@
+name: Feature request
+description: Suggest a command or an improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed command or behaviour
+      render: shell
+  - type: textarea
+    id: api
+    attributes:
+      label: Indus API endpoint (if known)
+      description: Link to docs or a captured request. Redact keys.
