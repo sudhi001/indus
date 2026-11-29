@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-11-29
+
+### Added
+
+- Install from Homebrew with `brew install sudhi001/tap/indus`.
+- Releases now publish to crates.io and update the Homebrew tap automatically.
+- Contributing, security and release guides, plus issue and pull request templates.
+
+### Fixed
+
+- Integration tests now pass on Windows (they no longer clear `SystemRoot`).
+
 ## [0.1.0] - 2026-11-29
 
 ### Added
@@ -20,5 +32,6 @@ All notable changes to this project are documented here. The format follows
 - Distinct exit codes for credential errors (3) and other API errors (4).
 - `indus completions <shell>`.
 
-[Unreleased]: https://github.com/sudhi001/indus/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/sudhi001/indus/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/sudhi001/indus/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/sudhi001/indus/releases/tag/v0.1.0
