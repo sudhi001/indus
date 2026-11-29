@@ -47,14 +47,33 @@ pub struct ApiKey(String);
 
 impl ApiKey {
     /// Wraps a key, trimming surrounding whitespace. Returns `None` if nothing is left.
+    ///
+    /// The developer console's copy button copies the whole header line, so a leading
+    /// `Authorization:` and an `O-Bearer` (or `Bearer`) scheme are removed, ignoring case.
     pub fn new(raw: &str) -> Option<Self> {
-        let trimmed = raw.trim();
-        (!trimmed.is_empty()).then(|| Self(trimmed.to_owned()))
+        let mut key = raw.trim();
+        key = strip_prefix_ignore_case(key, "authorization:").map_or(key, str::trim_start);
+        for scheme in ["o-bearer", "bearer"] {
+            if let Some(rest) = strip_prefix_ignore_case(key, scheme) {
+                if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+                    key = rest.trim_start();
+                    break;
+                }
+            }
+        }
+        (!key.is_empty()).then(|| Self(key.to_owned()))
     }
 
     pub fn expose(&self) -> &str {
         &self.0
     }
+}
+
+/// Returns the rest of `s` if it starts with the ASCII `prefix`, ignoring case.
+fn strip_prefix_ignore_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = s.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| &s[prefix.len()..])
 }
 
 impl fmt::Debug for ApiKey {
@@ -72,7 +91,7 @@ pub enum ApiError {
         #[source]
         source: reqwest::Error,
     },
-    #[error("{url} returned {status}{}{}", body_suffix(body), status_hint(*status))]
+    #[error("{url} returned {status}{}{}", body_suffix(body), status_hint(*status, body))]
     Status {
         url: String,
         status: StatusCode,
@@ -88,10 +107,19 @@ fn body_suffix(body: &str) -> String {
     }
 }
 
+/// True when a 403 body says the app is not live yet. The key itself was accepted.
+fn says_not_published(body: &str) -> bool {
+    body.to_ascii_lowercase().contains("not yet published")
+}
+
 /// Advice for the status codes the API reference documents.
-fn status_hint(status: StatusCode) -> &'static str {
+fn status_hint(status: StatusCode, body: &str) -> &'static str {
     match status.as_u16() {
-        401 | 403 => " (check your API key: `indus auth status`)",
+        401 => " (the API key was rejected; check it with `indus auth status`)",
+        403 if says_not_published(body) => {
+            " (the key is valid; the API only works once the app is live on the store)"
+        }
+        403 => " (the key has no access to this package; check the package name and account)",
         404 => " (no app with this package name on your account)",
         409 => {
             " (a version is already in review; see `indus apps versions` and `indus review cancel`)"
@@ -102,12 +130,24 @@ fn status_hint(status: StatusCode) -> &'static str {
 }
 
 impl ApiError {
-    /// True when the server rejected the credentials.
+    /// True when the server rejected the credentials. A 403 for an unpublished app is
+    /// not one: the key was accepted.
     pub fn is_auth(&self) -> bool {
+        match self {
+            Self::Status { status, body, .. } => {
+                *status == StatusCode::UNAUTHORIZED
+                    || (*status == StatusCode::FORBIDDEN && !says_not_published(body))
+            }
+            Self::Transport { .. } => false,
+        }
+    }
+
+    /// True when the key was accepted but the app is not live on the store yet.
+    pub fn is_app_not_published(&self) -> bool {
         matches!(
             self,
-            Self::Status { status, .. }
-                if *status == StatusCode::UNAUTHORIZED || *status == StatusCode::FORBIDDEN
+            Self::Status { status, body, .. }
+                if *status == StatusCode::FORBIDDEN && says_not_published(body)
         )
     }
 }
@@ -344,6 +384,20 @@ mod tests {
     fn api_key_trims_and_rejects_blank() {
         assert_eq!(ApiKey::new("  abc \n").map(|k| k.0), Some("abc".to_owned()));
         assert!(ApiKey::new(" \t").is_none());
+    }
+
+    #[test]
+    fn api_key_strips_copied_header() {
+        let key = |raw: &str| ApiKey::new(raw).map(|k| k.0);
+        let abc = Some("abc".to_owned());
+        assert_eq!(key("Authorization: O-Bearer abc\n"), abc);
+        assert_eq!(key("authorization:o-bearer   abc"), abc);
+        assert_eq!(key("O-Bearer abc"), abc);
+        assert_eq!(key("Bearer abc"), abc);
+        assert_eq!(key("Authorization: abc"), abc);
+        assert!(ApiKey::new("Authorization: O-Bearer ").is_none());
+        // A key that merely starts with the scheme's letters is left alone.
+        assert_eq!(key("bearerabc"), Some("bearerabc".to_owned()));
     }
 
     #[test]

@@ -150,11 +150,18 @@ fn status(validate: bool, package: PackageArg, global: &GlobalArgs) -> anyhow::R
     if validate {
         let package = super::require_package(package.package, &creds)?;
         let client = Client::new(&global.base_url, creds.api_key.clone())?;
-        client
-            .app(AppResource::Details, &package)
-            .with_context(|| format!("validating the key against {package}"))?;
+        let published = match client.app(AppResource::Details, &package) {
+            Ok(_) => true,
+            // The server recognised the key and the app; it just isn't live yet.
+            Err(err) if err.is_app_not_published() => false,
+            Err(err) => {
+                return Err(anyhow::Error::new(err)
+                    .context(format!("validating the key against {package}")));
+            }
+        };
         report["validated_with"] = json!(package.to_string());
         report["valid"] = json!(true);
+        report["app_published"] = json!(published);
     }
     super::print(&report, global);
     Ok(())

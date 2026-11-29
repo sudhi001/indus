@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- API keys are accepted with or without the `Authorization: O-Bearer` prefix, so the
+  header line copied from the developer console works as-is.
+- A 403 for an app that is not published yet no longer says to check the API key. It
+  exits with code 4, not 3, and `indus auth status --validate` reports the key as valid
+  with `"app_published": false`. Other 403s now say the key has no access to the package.
+
 ## [0.2.0] - 2026-11-29
 
 Built against the official API reference in the developer console (Tools & Resources).

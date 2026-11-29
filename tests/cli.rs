@@ -91,6 +91,73 @@ fn unauthorized_exits_with_code_3() {
         .stderr(predicate::str::contains("401").and(predicate::str::contains("invalid token")));
 }
 
+const NOT_PUBLISHED: &str = r#"{"message":"The app is not yet published. Developer tools will be available once the app is active.","data":"devTools","status":false}"#;
+
+#[test]
+fn unpublished_app_is_not_an_auth_error() {
+    let mut server = Server::new();
+    let home = TempDir::new().expect("temp dir");
+    server
+        .mock("GET", "/app/stats/com.example.app")
+        .with_status(403)
+        .with_body(NOT_PUBLISHED)
+        .create();
+
+    indus(&server, &home)
+        .env("INDUS_API_KEY", KEY)
+        .args(["apps", "stats", "-p", PKG])
+        .assert()
+        .code(4)
+        .stderr(predicate::str::contains("the key is valid"));
+}
+
+#[test]
+fn other_forbidden_exits_with_code_3() {
+    let mut server = Server::new();
+    let home = TempDir::new().expect("temp dir");
+    server
+        .mock("GET", "/app/stats/com.example.app")
+        .with_status(403)
+        .with_body(r#"{"message":"Forbidden.","data":"Forbidden.","status":false}"#)
+        .create();
+
+    indus(&server, &home)
+        .env("INDUS_API_KEY", KEY)
+        .args(["apps", "stats", "-p", PKG])
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains("no access to this package"));
+}
+
+#[test]
+fn validate_accepts_key_for_unpublished_app() {
+    let mut server = Server::new();
+    let home = TempDir::new().expect("temp dir");
+    server
+        .mock("GET", "/app/details/com.example.app")
+        .with_status(403)
+        .with_body(NOT_PUBLISHED)
+        .create();
+
+    indus(&server, &home)
+        .env("INDUS_API_KEY", KEY)
+        .args([
+            "auth",
+            "status",
+            "--validate",
+            "-p",
+            PKG,
+            "--output",
+            "json",
+        ])
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains(r#""valid":true"#)
+                .and(predicate::str::contains(r#""app_published":false"#)),
+        );
+}
+
 #[test]
 fn server_error_exits_with_code_4() {
     let mut server = Server::new();
