@@ -110,8 +110,8 @@ Set `INDUS_DEFAULT_OUTPUT` to change that default.
 | 0 | Success |
 | 1 | Bad input, config or I/O error |
 | 2 | Invalid command-line usage |
-| 3 | API rejected the credentials (401/403) |
-| 4 | Other API or network error (404 unknown package, 409 already in review, 433 wrong file format, …) |
+| 3 | API rejected the credentials (401, or 403 for a package the key cannot access) |
+| 4 | Other API or network error (403 app not published yet, 404 unknown package, 409 already in review, 433 wrong file format, …) |
 
 ### Environment variables
 
