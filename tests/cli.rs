@@ -15,8 +15,14 @@ const PKG: &str = "com.example.app";
 /// pointed at `server`.
 fn indus(server: &Server, home: &TempDir) -> Command {
     let mut cmd = Command::cargo_bin("indus").expect("binary built");
-    cmd.env_clear()
-        .env("INDUS_CONFIG", home.path().join("config.toml"))
+    // Strip only our own variables: a full env_clear() breaks Winsock on Windows,
+    // which needs SystemRoot.
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("INDUS_") {
+            cmd.env_remove(name);
+        }
+    }
+    cmd.env("INDUS_CONFIG", home.path().join("config.toml"))
         .env("INDUS_BASE_URL", server.url());
     cmd
 }
