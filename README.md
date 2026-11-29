@@ -44,9 +44,28 @@ Check the install with `indus --version`.
 
 ## Authenticate
 
-In the developer console, open **[Tools & Resources](https://developer.phonepeappstore.com/developer-tools)**
-and click **Enable API** to generate your secret key. The key does not expire, so store it
-safely. Then run:
+### Get your API key
+
+1. Sign in to the [PhonePe Appstore developer console](https://developer.phonepeappstore.com)
+   and open **[Tools & Resources](https://developer.phonepeappstore.com/developer-tools)**.
+2. Under **PhonePe Appstore Update API**, click **Enable API**. When the button changes to
+   **API Enabled**, your secret key appears in the `Authorization: O-Bearer ****` field.
+3. Click the copy icon on the right of that field. The eye icon shows the key if you want
+   to check it first.
+
+![The Tools & Resources page with the API enabled. The copy icon is on the right of the Authorization field.](docs/images/api-key.png)
+
+The copy icon copies the whole header line, `Authorization: O-Bearer <key>`. You can paste
+that line or the key on its own: indus removes the `Authorization:` and `O-Bearer` prefix.
+
+The key does not expire, so treat it like a password and keep it out of source control.
+
+> The API only works for apps that are live on the store. The first submission has to go
+> through the developer console. Until the app is published, every API call returns
+> `403 The app is not yet published`. `indus auth status --validate` still confirms that the
+> key is valid and reports `"app_published": false`.
+
+### Log in
 
 ```bash
 indus auth login --default-package com.example.app      # prompts for the key; stores it in the OS keychain
