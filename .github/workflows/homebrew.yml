@@ -1,0 +1,98 @@
+name: Update Homebrew tap
+
+# Points Formula/indus.rb in sudhi001/homebrew-tap at a release tag's source tarball.
+# Called by release.yml after the binaries are built; can also be run by hand.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag, e.g. v0.2.0
+        type: string
+        required: true
+    secrets:
+      HOMEBREW_TAP_DEPLOY_KEY:
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. v0.2.0
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  update-formula:
+    runs-on: ubuntu-latest
+    # Pre-releases (v1.0.0-rc.1) never reach the tap.
+    if: ${{ !contains(inputs.tag, '-') }}
+    env:
+      TAG: ${{ inputs.tag }}
+      FORMULA: Formula/indus.rb
+    steps:
+      - name: Validate tag
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::tag '$TAG' is not of the form vX.Y.Z"
+            exit 1
+          fi
+
+      - name: Check out the tap
+        uses: actions/checkout@v4
+        with:
+          repository: sudhi001/homebrew-tap
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          path: tap
+
+      - name: Compute tarball checksum
+        id: tarball
+        run: |
+          url="https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${TAG}.tar.gz"
+          sha=$(curl -fsSL --retry 5 --retry-all-errors "$url" | sha256sum | cut -d' ' -f1)
+          [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::bad checksum '$sha'"; exit 1; }
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Update formula
+        working-directory: tap
+        env:
+          URL: ${{ steps.tarball.outputs.url }}
+          SHA: ${{ steps.tarball.outputs.sha }}
+        run: |
+          sed -i -E \
+            -e "s|^  url \".*\"$|  url \"${URL}\"|" \
+            -e "s|^  sha256 \"[0-9a-f]{64}\"$|  sha256 \"${SHA}\"|" \
+            "$FORMULA"
+          grep -qF "url \"${URL}\"" "$FORMULA" || { echo "::error::url not updated"; exit 1; }
+          grep -qF "sha256 \"${SHA}\"" "$FORMULA" || { echo "::error::sha256 not updated"; exit 1; }
+          git diff
+
+      - name: Commit and push
+        working-directory: tap
+        run: |
+          if git diff --quiet; then
+            echo "Formula already points at ${TAG}; nothing to do."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "indus ${TAG#v}"
+          git push
+
+  verify:
+    needs: update-formula
+    runs-on: macos-latest
+    steps:
+      - name: Install from the tap and run the formula test
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        env:
+          TAG: ${{ inputs.tag }}
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          brew tap sudhi001/tap
+          brew install --build-from-source sudhi001/tap/indus
+          brew test sudhi001/tap/indus
+          actual=$(indus --version)
+          [[ "$actual" == "indus ${TAG#v}" ]] || { echo "::error::expected indus ${TAG#v}, got '$actual'"; exit 1; }

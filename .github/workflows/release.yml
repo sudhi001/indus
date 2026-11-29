@@ -42,3 +42,11 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: indus-*.${{ matrix.archive }}
+
+  homebrew:
+    needs: build
+    uses: ./.github/workflows/homebrew.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      HOMEBREW_TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
