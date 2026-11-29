@@ -27,8 +27,8 @@ builds and inspect your apps from a terminal or a CI pipeline.
 # crates.io (needs a Rust toolchain)
 cargo install indus-cli
 
-# Homebrew (pending review in homebrew-core)
-brew install indus
+# Homebrew (macOS and Linux)
+brew install sudhi001/tap/indus
 
 # From source
 cargo install --git https://github.com/sudhi001/indus

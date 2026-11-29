@@ -7,10 +7,11 @@
 4. Publish the crate: `cargo publish`.
 5. Tag and push: `git tag -a vX.Y.Z -m "indus vX.Y.Z" && git push origin vX.Y.Z`.
    The `Release` workflow builds the binaries and attaches them to the GitHub release.
-6. Update Homebrew. After the formula is in homebrew-core, run:
+6. Update the Homebrew formula in [sudhi001/homebrew-tap](https://github.com/sudhi001/homebrew-tap).
+   Set `url` to the new tag's tarball and `sha256` to the output of:
 
    ```bash
-   brew bump-formula-pr indus --url https://github.com/sudhi001/indus/archive/refs/tags/vX.Y.Z.tar.gz
+   curl -sL https://github.com/sudhi001/indus/archive/refs/tags/vX.Y.Z.tar.gz | shasum -a 256
    ```
 
-   (Homebrew's autobump bot usually picks up new tags on its own.)
+   Then check it with `brew install --build-from-source sudhi001/tap/indus && brew test sudhi001/tap/indus`.
